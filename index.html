@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Grass Health Analyzer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+    body {
+        margin: 0;
+        font-family: Arial, sans-serif;
+        background: #0f172a;
+        color: #e2e8f0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+
+    h1 {
+        margin: 20px 0 10px;
+        font-size: 28px;
+    }
+
+    .controls {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        justify-content: center;
+        margin-bottom: 10px;
+    }
+
+    input {
+        padding: 8px;
+        border-radius: 6px;
+        border: none;
+        width: 260px;
+    }
+
+    button {
+        padding: 8px 14px;
+        border: none;
+        border-radius: 6px;
+        cursor: pointer;
+        background: #22c55e;
+        color: white;
+        font-weight: bold;
+    }
+
+    button:hover {
+        background: #16a34a;
+    }
+
+    canvas {
+        border: 2px solid #1e293b;
+        border-radius: 10px;
+        background: black;
+        cursor: crosshair;
+    }
+
+    .result {
+        margin-top: 10px;
+        font-size: 16px;
+    }
+
+    .card {
+        background: #1e293b;
+        padding: 15px;
+        border-radius: 12px;
+        box-shadow: 0 0 20px rgba(0,0,0,0.4);
+        text-align: center;
+    }
+</style>
+</head>
+
+<body>
+
+<h1>🌿 Turf Quality Index</h1>
+
+<div class="card">
+
+    <div class="controls">
+        <input id="coords" placeholder="Enter coordinates (lat, lon)">
+        <button onclick="loadMap()">Load Map</button>
+        <button onclick="uploadImage()">Upload Image</button>
+    </div>
+
+    <canvas id="canvas" width="512" height="512"></canvas>
+
+    <div class="result" id="result">
+        Enter coordinates OR upload an image, then drag to analyze
+    </div>
+
+</div>
+
+<script>
+const MAPBOX_TOKEN = "pk.eyJ1IjoiY3MyNTYiLCJhIjoiY21vdDlvOWV2MDJhOTJxcTN2MW5rd2UwdyJ9.d75pb6XT2iq8jWsJJhRhMw";
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let img = new Image();
+let imageLoaded = false;
+
+let startX = 0, startY = 0;
+let isDragging = false;
+let rect = null;
+
+// ----------------------
+// Load Mapbox Image
+// ----------------------
+function loadMap() {
+    const coordText = document.getElementById("coords").value;
+
+    try {
+        const [lat, lon] = coordText.split(",").map(v => parseFloat(v.trim()));
+        if (isNaN(lat) || isNaN(lon)) throw new Error();
+
+        const url = `https://api.mapbox.com/styles/v1/mapbox/satellite-v9/static/${lon},${lat},16/512x512?access_token=${MAPBOX_TOKEN}`;
+
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+            ctx.drawImage(img, 0, 0, 512, 512);
+            imageLoaded = true;
+            setResult("Draw a box to analyze");
+        };
+        img.src = url;
+
+    } catch {
+        setResult("Invalid format. Use: lat, lon");
+    }
+}
+
+// ----------------------
+// Upload Image
+// ----------------------
+function uploadImage() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+
+    input.onchange = e => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = event => {
+            img.onload = () => {
+                ctx.drawImage(img, 0, 0, 512, 512);
+                imageLoaded = true;
+                setResult("Draw a box to analyze");
+            };
+            img.src = event.target.result;
+        };
+        reader.readAsDataURL(file);
+    };
+
+    input.click();
+}
+
+// ----------------------
+// Mouse Events
+// ----------------------
+canvas.addEventListener("mousedown", e => {
+    if (!imageLoaded) return;
+
+    startX = e.offsetX;
+    startY = e.offsetY;
+    isDragging = true;
+});
+
+canvas.addEventListener("mousemove", e => {
+    if (!isDragging) return;
+
+    const x = e.offsetX;
+    const y = e.offsetY;
+
+    redraw();
+    drawRect(startX, startY, x, y);
+});
+
+canvas.addEventListener("mouseup", e => {
+    if (!imageLoaded) return;
+
+    isDragging = false;
+
+    const x = e.offsetX;
+    const y = e.offsetY;
+
+    analyzeRegion(startX, startY, x, y);
+});
+
+// ----------------------
+// Drawing
+// ----------------------
+function redraw() {
+    ctx.drawImage(img, 0, 0, 512, 512);
+}
+
+function drawRect(x1, y1, x2, y2) {
+    ctx.strokeStyle = "red";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+}
+
+// ----------------------
+// Analysis
+// ----------------------
+function analyzeRegion(x1, y1, x2, y2) {
+    let xmin = Math.max(0, Math.min(x1, x2));
+    let xmax = Math.min(512, Math.max(x1, x2));
+    let ymin = Math.max(0, Math.min(y1, y2));
+    let ymax = Math.min(512, Math.max(y1, y2));
+
+    if (xmax - xmin < 5 || ymax - ymin < 5) return;
+
+    const imageData = ctx.getImageData(xmin, ymin, xmax - xmin, ymax - ymin);
+    const data = imageData.data;
+
+    let total = 0;
+    let count = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+        let r = data[i] / 255;
+        let g = data[i + 1] / 255;
+        let b = data[i + 2] / 255;
+
+        let greenIndex = Math.pow((g * 1.5 - 0.7 * (r + b)), 2) * 10;
+        greenIndex = (greenIndex - 0.2) * 10;
+
+        greenIndex = Math.max(0, Math.min(1, greenIndex));
+
+        total += greenIndex;
+        count++;
+    }
+
+    const score = total / count;
+
+    let label = "Unhealthy";
+    if (score > 0.7) label = "Healthy";
+    else if (score > 0.5) label = "Moderate";
+
+    setResult(`Green Score: ${score.toFixed(3)} | Health: ${label}`);
+}
+
+// ----------------------
+function setResult(text) {
+    document.getElementById("result").innerText = text;
+}
+</script>
+
+</body>
+</html>
